@@ -1,0 +1,128 @@
+{
+    // ============================================================================
+    // TERMINAL-ONLY config: no Yahoo, no Binance. The market-terminal factor-history
+    // export (with include_ohlc) is the SOLE data source — it provides both the price
+    // (open/high/low/close/volume, for klines + highlow labels) AND the mt_* features.
+    // Use this as a fallback when Yahoo/Binance downloads are unavailable.
+    //
+    // Pipeline (note: NO scripts.download step):
+    //   python -m scripts.terminal_source -c configs/config-terminal-only-1d.jsonc
+    //   python -m scripts.merge           -c configs/config-terminal-only-1d.jsonc
+    //   python -m scripts.features        -c configs/config-terminal-only-1d.jsonc
+    //   python -m scripts.labels          -c configs/config-terminal-only-1d.jsonc
+    //   python -m scripts.train           -c configs/config-terminal-only-1d.jsonc
+    //   python -m scripts.signals         -c configs/config-terminal-only-1d.jsonc
+    // Requires env TERMINAL_URL (+ TERMINAL_TOKEN if gated).
+    // ============================================================================
+
+    "train": true,
+
+    "venue": "yahoo",                 // unused here (no download step); kept for schema completeness
+    "telegram_bot_token": "<optional>",
+    "telegram_chat_id": "<optional>",
+
+    "data_folder": "DATA_ITB",
+    "symbol": "BTC-USD",
+    "description": "BTC-USD 1d — terminal-only (price + mt_* from market-terminal), GB",
+    "freq": "1D",
+
+    "label_horizon": 5,
+    "features_horizon": 400,
+    "train_length": 0,
+    "predict_length": 90,
+    "append_overlap_records": 5,
+
+    // The terminal panel is the ONLY source; include_ohlc makes it carry price too.
+    "terminal_source": {
+        "symbol": "BTC-USD",
+        "lookback_days": 2500,
+        "include_macro": true,
+        "include_ohlc": true,         // <-- price columns (open/high/low/close/volume)
+        "file": "terminal"
+    },
+
+    "data_sources": [
+        {"folder": "BTC-USD", "file": "terminal", "column_prefix": ""}
+    ],
+    "merge_interpolate": true,
+
+    "feature_sets": [
+        {"column_prefix": "", "generator": "talib", "feature_prefix": "", "config": {"columns": ["close"], "functions": ["SMA"], "windows": [5, 20]}},
+        {"column_prefix": "", "generator": "talib", "feature_prefix": "", "config": {"columns": ["close"], "functions": ["LINEARREG_SLOPE"], "windows": [10]}},
+        {"column_prefix": "", "generator": "talib", "feature_prefix": "", "config": {"columns": ["close"], "functions": ["STDDEV"], "windows": [10]}}
+    ],
+
+    "label_sets": [
+        {"column_prefix": "", "generator": "highlow2", "feature_prefix": "", "config": {"columns": ["close", "high", "low"], "function": "high", "thresholds": [3.0], "tolerance": 0.2, "horizon": 5, "names": ["high_5"]}},
+        {"column_prefix": "", "generator": "highlow2", "feature_prefix": "", "config": {"columns": ["close", "high", "low"], "function": "low", "thresholds": [3.0], "tolerance": 0.2, "horizon": 5, "names": ["low_5"]}}
+    ],
+
+    "train_features": [
+        "mt_structure_bias", "mt_profile_bias", "mt_regime_score", "mt_vol_pct",
+        "mt_momentum", "mt_realized_vol", "mt_macro_dgs10", "mt_macro_usdbroad",
+        "close_SMA_5", "close_SMA_20", "close_LINEARREG_SLOPE_10", "close_STDDEV_10"
+    ],
+
+    "labels": ["high_5", "low_5"],
+
+    "train_feature_sets": [
+        {"generator": "train_features", "config": {}}
+    ],
+
+    "algorithms": [
+        {
+            "name": "gb",
+            "algo": "gb",
+            "params": {"is_scale": true, "is_regression": false},
+            "train": {"objective": "cross_entropy", "num_leaves": 16, "learning_rate": 0.05, "min_data_in_leaf": 20, "verbose": -1}
+        }
+    ],
+
+    "signal_sets": [
+        {"generator": "combine", "config": {
+            "columns": ["high_5_gb", "low_5_gb"],
+            "names": "trade_score",
+            "combine": "difference",
+            "coefficient": 1.0, "constant": 0.0
+        }},
+        {"generator": "threshold_rule", "config": {
+            "columns": "trade_score",
+            "names": ["buy_signal_column", "sell_signal_column"],
+            "parameters": {"buy_signal_threshold": 0.05, "sell_signal_threshold": -0.05}
+        }}
+    ],
+
+    "output_sets": [
+        {"generator": "score_notification_model", "config": {
+            "score_notification": true,
+            "score_column_names": ["trade_score"],
+            "notify_band_up": true,
+            "notify_band_dn": true,
+            "positive_bands": [
+                {"edge": 0.05, "frequency": null, "sign": "〉〉〉📈", "bold": true, "text": "BUY ZONE"},
+                {"edge": 0.02, "frequency": null, "sign": "〉〉", "bold": false, "text": "strong"}
+            ],
+            "negative_bands": [
+                {"edge": -0.02, "frequency": null, "sign": "〈〈", "bold": false, "text": "strong"},
+                {"edge": -0.05, "frequency": null, "sign": "〈〈〈📉", "bold": true, "text": "SELL ZONE"}
+            ]
+        }},
+        {"generator": "trader_simulation", "config": {
+            "buy_signal_column": "buy_signal_column",
+            "sell_signal_column": "sell_signal_column"
+        }}
+    ],
+
+    "simulate_model": {
+        "data_start": 0,
+        "data_end": null,
+        "direction": "long",
+        "topn_to_store": 10,
+        "signal_generator": "threshold_rule",
+        "buy_sell_equal": false,
+        "grid": {
+            "buy_signal_threshold": [0.02, 0.03, 0.04, 0.05, 0.06, 0.08],
+            "sell_signal_threshold": [-0.02, -0.03, -0.04, -0.05, -0.06, -0.08]
+        }
+    }
+}

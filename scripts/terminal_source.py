@@ -34,10 +34,11 @@ Environment:
 
 
 def _fetch_panel(base_url: str, token: str, symbol: str, lookback_days: int,
-                 include_macro: bool) -> dict:
+                 include_macro: bool, include_ohlc: bool) -> dict:
     qs = urllib.parse.urlencode({
         "lookback_days": lookback_days,
         "include_macro": "true" if include_macro else "false",
+        "include_ohlc": "true" if include_ohlc else "false",
     })
     url = f"{base_url.rstrip('/')}/factor-history/{urllib.parse.quote(symbol)}?{qs}"
     req = urllib.request.Request(url)
@@ -63,6 +64,7 @@ def main(config_file):
     term_symbol = opts.get("symbol", symbol)
     lookback_days = int(opts.get("lookback_days", 2000))
     include_macro = bool(opts.get("include_macro", True))
+    include_ohlc = bool(opts.get("include_ohlc", False))
     file_name = opts.get("file", "terminal")
 
     base_url = os.environ.get("TERMINAL_URL")
@@ -72,18 +74,23 @@ def main(config_file):
     token = os.environ.get("TERMINAL_TOKEN", "")
 
     now = datetime.now()
-    print(f"Fetching terminal factor-history for {term_symbol} from {base_url} ...")
-    panel = _fetch_panel(base_url, token, term_symbol, lookback_days, include_macro)
+    print(f"Fetching terminal factor-history for {term_symbol} from {base_url} "
+          f"(ohlc={include_ohlc}) ...")
+    panel = _fetch_panel(base_url, token, term_symbol, lookback_days, include_macro, include_ohlc)
 
     if not panel or not panel.get("ok", True) or not panel.get("rows"):
         print(f"ERROR: terminal returned no panel ({panel.get('error') if panel else 'empty'}).")
         return
 
     df = pd.DataFrame(panel["rows"])
-    # `date` (YYYY-MM-DD) -> the ITB time column at day-start, to align with daily klines.
+    # `date` (YYYY-MM-DD) -> the ITB time column at day-start, to align with the daily raster.
     df[time_column] = pd.to_datetime(df["date"]).dt.normalize()
-    # Drop columns that would collide with the klines source; keep only the mt_* reads.
-    keep = [time_column] + [c for c in df.columns if c.startswith("mt_")]
+    # Keep the mt_* reads. With include_ohlc the panel doubles as the price source, so also
+    # keep open/high/low/close/volume (needed for klines + highlow labels); otherwise drop
+    # them so this file merges beside a separate klines source without a `close` collision.
+    price_cols = ["open", "high", "low", "close", "volume"] if include_ohlc else []
+    keep = [time_column] + [c for c in price_cols if c in df.columns] \
+        + [c for c in df.columns if c.startswith("mt_")]
     df = df[keep].sort_values(time_column).reset_index(drop=True)
 
     out_path = data_path / symbol / f"{file_name}.csv"

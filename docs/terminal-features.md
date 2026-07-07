@@ -66,6 +66,26 @@ symbol isn't on its crypto path. Yahoo BTC-USD history starts ~2014; the termina
 starts wherever its crypto history begins — earlier rows simply have empty `mt_*` and drop
 out of training.
 
+## Fallback: terminal-only (no Yahoo, no Binance)
+
+`yfinance` can be flaky (Yahoo rate-limits / changes its API). If `scripts.download` gives
+you trouble, use **`configs/config-terminal-only-1d.jsonc`** instead: it sets
+`terminal_source.include_ohlc = true`, so the terminal export carries raw
+`open/high/low/close/volume` too and becomes the **sole** data source — price *and* `mt_*`
+features from one pull. No download step:
+
+```bash
+CFG=configs/config-terminal-only-1d.jsonc
+python -m scripts.terminal_source -c $CFG   # price + features from the terminal
+python -m scripts.merge   -c $CFG
+python -m scripts.features -c $CFG
+python -m scripts.labels  -c $CFG
+python -m scripts.train   -c $CFG
+python -m scripts.signals -c $CFG
+```
+
+The terminal sources BTC OHLC via FMP, so this needs neither a Binance account nor Yahoo.
+
 ## Deploy as a sibling (behind the shared Caddy edge)
 
 Runs like the other siblings (Alice / MiroFish): its own container on the `web` Docker
