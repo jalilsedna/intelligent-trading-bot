@@ -30,6 +30,14 @@ terminal panel aligns 1:1 with daily klines. It trains a LightGBM (`gb`) model o
 numeric `mt_*` features plus minimal price context — so you can A/B whether the terminal's
 reads add edge over price-only features.
 
+## No Binance account needed
+
+The config uses the **Yahoo Finance** venue (`"venue": "yahoo"`), which downloads BTC-USD
+daily OHLC via `yfinance` — **keyless, no account, no API key**. The Binance keys in the
+other sample configs are only for *live trading*, which is out of scope here (and the
+terminal side never executes anyway). Telegram is optional too — only the notification
+output uses it; training + backtest don't.
+
 ## Run it
 
 ```bash
@@ -37,7 +45,7 @@ export TERMINAL_URL="https://terminal.noneborderboys.name"
 export TERMINAL_TOKEN="<token>"       # only if the terminal API is behind the Bearer gate
 
 CFG=configs/config-terminal-features-1d.jsonc
-python -m scripts.download        -c $CFG   # binance daily klines
+python -m scripts.download        -c $CFG   # Yahoo BTC-USD daily klines (keyless)
 python -m scripts.terminal_source -c $CFG   # <-- pull the mt_* panel into terminal.csv
 python -m scripts.merge           -c $CFG   # join klines + terminal on the daily raster
 python -m scripts.features        -c $CFG
@@ -49,12 +57,14 @@ python -m scripts.signals         -c $CFG   # backtest / signal scores
 For the online service, run `scripts.terminal_source` on the same daily cadence (cron, after
 each close) so `terminal.csv` stays current before `merge`.
 
-### Terminal symbol
+### Symbols
 
-The terminal resolves crypto as `BTC-USD` / `BTCUSD`. The config sets
-`terminal_source.symbol = "BTCUSD"` while ITB's `symbol` stays `BTCUSD​T` for binance. Change
-`terminal_source.symbol` if you track a different pair. If the terminal returns
-`{ok: false}`, that symbol isn't on its crypto path.
+ITB downloads Yahoo's `BTC-USD` (config `symbol`), and the terminal source pulls
+`terminal_source.symbol = "BTC-USD"` (the terminal's crypto path resolves it to `BTCUSD`).
+Change both if you track a different pair. If the terminal returns `{ok: false}`, that
+symbol isn't on its crypto path. Yahoo BTC-USD history starts ~2014; the terminal panel
+starts wherever its crypto history begins — earlier rows simply have empty `mt_*` and drop
+out of training.
 
 ## Deploy as a sibling (behind the shared Caddy edge)
 

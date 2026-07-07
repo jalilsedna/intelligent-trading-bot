@@ -17,16 +17,19 @@
 
     "train": true,
 
-    "venue": "binance",
-    "api_key": "<binance-key>",       // read-only data key is enough for download; NO trade key needed for A/B
-    "api_secret": "<binance-secret>",
+    // Yahoo Finance venue — keyless (yfinance), NO Binance account / API key needed.
+    // Binance keys only matter for LIVE trading, which is out of scope here (and stays
+    // off the terminal side entirely). BTC-USD daily on Yahoo goes back to 2014.
+    "venue": "yahoo",
 
-    "telegram_bot_token": "<token>",
-    "telegram_chat_id": "<chat-id>",
+    // Telegram is optional — only used by the notification output. For the A/B
+    // (train + scripts.signals / simulate) you can leave these as placeholders.
+    "telegram_bot_token": "<optional>",
+    "telegram_chat_id": "<optional>",
 
     "data_folder": "DATA_ITB",
-    "symbol": "BTCUSDT",
-    "description": "BTCUSDT 1d — market-terminal features (mt_*) + basic price, GB",
+    "symbol": "BTC-USD",              // Yahoo ticker (also the data folder + merge output dir)
+    "description": "BTC-USD 1d — market-terminal features (mt_*) + basic price, GB (Yahoo, keyless)",
     "freq": "1D",                     // pandas daily frequency — aligns with the terminal daily panel
 
     "label_horizon": 5,               // days at the end whose labels aren't yet decided
@@ -37,17 +40,17 @@
 
     // --- market-terminal source options (consumed by scripts.terminal_source) ---
     "terminal_source": {
-        "symbol": "BTCUSD",           // terminal symbol (its crypto path resolves BTC-USD/BTCUSD)
+        "symbol": "BTC-USD",          // terminal crypto symbol (its path resolves BTC-USD -> BTCUSD)
         "lookback_days": 2500,
         "include_macro": true,        // adds mt_macro_dgs10 / mt_macro_usdbroad
-        "file": "terminal"            // -> {data_folder}/BTCUSDT/terminal.csv
+        "file": "terminal"            // -> {data_folder}/BTC-USD/terminal.csv
     },
 
     // === DOWNLOAD AND MERGE ===
-    // klines = binance daily OHLCV; terminal = the mt_* panel (merged on the daily timestamp).
+    // klines = Yahoo BTC-USD daily OHLCV; terminal = the mt_* panel (merged on the daily timestamp).
     "data_sources": [
-        {"folder": "BTCUSDT", "file": "klines", "column_prefix": ""},
-        {"folder": "BTCUSDT", "file": "terminal", "column_prefix": ""}
+        {"folder": "BTC-USD", "file": "klines", "column_prefix": ""},
+        {"folder": "BTC-USD", "file": "terminal", "column_prefix": ""}
     ],
     "merge_interpolate": true,        // fill any daily gaps between the two sources
 
