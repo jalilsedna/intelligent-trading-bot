@@ -51,6 +51,7 @@ python -m scripts.merge           -c $CFG   # join klines + terminal on the dail
 python -m scripts.features        -c $CFG
 python -m scripts.labels          -c $CFG
 python -m scripts.train           -c $CFG
+python -m scripts.predict         -c $CFG   # score the trained models -> predictions.csv
 python -m scripts.signals         -c $CFG   # backtest / signal scores
 ```
 
@@ -81,6 +82,7 @@ python -m scripts.merge   -c $CFG
 python -m scripts.features -c $CFG
 python -m scripts.labels  -c $CFG
 python -m scripts.train   -c $CFG
+python -m scripts.predict -c $CFG   # score the trained models -> predictions.csv
 python -m scripts.signals -c $CFG
 ```
 
