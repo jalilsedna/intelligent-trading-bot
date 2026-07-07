@@ -1,0 +1,143 @@
+{
+    // ============================================================================
+    // Dedicated A/B config: train PRIMARILY on market-terminal's lookahead-free
+    // reads (mt_* features) plus minimal price context, on a DAILY raster so the
+    // terminal's daily panel aligns 1:1 with daily klines (no resample mismatch).
+    //
+    // Pipeline:
+    //   python -m scripts.download          -c configs/config-terminal-features-1d.jsonc
+    //   python -m scripts.terminal_source   -c configs/config-terminal-features-1d.jsonc   # pulls mt_* panel
+    //   python -m scripts.merge             -c configs/config-terminal-features-1d.jsonc
+    //   python -m scripts.features          -c configs/config-terminal-features-1d.jsonc
+    //   python -m scripts.labels            -c configs/config-terminal-features-1d.jsonc
+    //   python -m scripts.train             -c configs/config-terminal-features-1d.jsonc
+    //   python -m scripts.signals           -c configs/config-terminal-features-1d.jsonc
+    // See docs/terminal-features.md. Requires env TERMINAL_URL (+ TERMINAL_TOKEN if gated).
+    // ============================================================================
+
+    "train": true,
+
+    "venue": "binance",
+    "api_key": "<binance-key>",       // read-only data key is enough for download; NO trade key needed for A/B
+    "api_secret": "<binance-secret>",
+
+    "telegram_bot_token": "<token>",
+    "telegram_chat_id": "<chat-id>",
+
+    "data_folder": "DATA_ITB",
+    "symbol": "BTCUSDT",
+    "description": "BTCUSDT 1d — market-terminal features (mt_*) + basic price, GB",
+    "freq": "1D",                     // pandas daily frequency — aligns with the terminal daily panel
+
+    "label_horizon": 5,               // days at the end whose labels aren't yet decided
+    "features_horizon": 400,          // min lookback for online feature computation
+    "train_length": 0,
+    "predict_length": 90,
+    "append_overlap_records": 5,
+
+    // --- market-terminal source options (consumed by scripts.terminal_source) ---
+    "terminal_source": {
+        "symbol": "BTCUSD",           // terminal symbol (its crypto path resolves BTC-USD/BTCUSD)
+        "lookback_days": 2500,
+        "include_macro": true,        // adds mt_macro_dgs10 / mt_macro_usdbroad
+        "file": "terminal"            // -> {data_folder}/BTCUSDT/terminal.csv
+    },
+
+    // === DOWNLOAD AND MERGE ===
+    // klines = binance daily OHLCV; terminal = the mt_* panel (merged on the daily timestamp).
+    "data_sources": [
+        {"folder": "BTCUSDT", "file": "klines", "column_prefix": ""},
+        {"folder": "BTCUSDT", "file": "terminal", "column_prefix": ""}
+    ],
+    "merge_interpolate": true,        // fill any daily gaps between the two sources
+
+    // === GENERATE FEATURES ===
+    // Minimal price context so the A/B isolates the mt_* contribution.
+    "feature_sets": [
+        {"column_prefix": "", "generator": "talib", "feature_prefix": "", "config": {"columns": ["close"], "functions": ["SMA"], "windows": [5, 20]}},
+        {"column_prefix": "", "generator": "talib", "feature_prefix": "", "config": {"columns": ["close"], "functions": ["LINEARREG_SLOPE"], "windows": [10]}},
+        {"column_prefix": "", "generator": "talib", "feature_prefix": "", "config": {"columns": ["close"], "functions": ["STDDEV"], "windows": [10]}}
+    ],
+
+    // === LABELS ===
+    "label_sets": [
+        {"column_prefix": "", "generator": "highlow2", "feature_prefix": "", "config": {"columns": ["close", "high", "low"], "function": "high", "thresholds": [3.0], "tolerance": 0.2, "horizon": 5, "names": ["high_5"]}},
+        {"column_prefix": "", "generator": "highlow2", "feature_prefix": "", "config": {"columns": ["close", "high", "low"], "function": "low", "thresholds": [3.0], "tolerance": 0.2, "horizon": 5, "names": ["low_5"]}}
+    ],
+
+    // === TRAIN ===
+    // The mt_* NUMERIC reads are the stars; the categorical mt_price_regime /
+    // mt_structure_trend are intentionally left out (they'd need one-hot encoding).
+    // The macro columns exist only when include_macro=true — drop them here if you set it false.
+    "train_features": [
+        "mt_structure_bias", "mt_profile_bias", "mt_regime_score", "mt_vol_pct",
+        "mt_momentum", "mt_realized_vol", "mt_macro_dgs10", "mt_macro_usdbroad",
+        "close_SMA_5", "close_SMA_20", "close_LINEARREG_SLOPE_10", "close_STDDEV_10"
+    ],
+
+    "labels": ["high_5", "low_5"],
+
+    "train_feature_sets": [
+        {"generator": "train_features", "config": {}}
+    ],
+
+    "algorithms": [
+        {
+            "name": "gb",
+            "algo": "gb",
+            "params": {"is_scale": true, "is_regression": false},
+            "train": {"objective": "cross_entropy", "num_leaves": 16, "learning_rate": 0.05, "min_data_in_leaf": 20, "verbose": -1}
+        }
+    ],
+
+    // === GENERATE SIGNALS ===
+    "signal_sets": [
+        {"generator": "combine", "config": {
+            "columns": ["high_5_gb", "low_5_gb"],
+            "names": "trade_score",
+            "combine": "difference",
+            "coefficient": 1.0, "constant": 0.0
+        }},
+        {"generator": "threshold_rule", "config": {
+            "columns": "trade_score",
+            "names": ["buy_signal_column", "sell_signal_column"],
+            "parameters": {"buy_signal_threshold": 0.05, "sell_signal_threshold": -0.05}
+        }}
+    ],
+
+    // === OUTPUTS ===
+    "output_sets": [
+        {"generator": "score_notification_model", "config": {
+            "score_notification": true,
+            "score_column_names": ["trade_score"],
+            "notify_band_up": true,
+            "notify_band_dn": true,
+            "positive_bands": [
+                {"edge": 0.05, "frequency": null, "sign": "〉〉〉📈", "bold": true, "text": "BUY ZONE"},
+                {"edge": 0.02, "frequency": null, "sign": "〉〉", "bold": false, "text": "strong"}
+            ],
+            "negative_bands": [
+                {"edge": -0.02, "frequency": null, "sign": "〈〈", "bold": false, "text": "strong"},
+                {"edge": -0.05, "frequency": null, "sign": "〈〈〈📉", "bold": true, "text": "SELL ZONE"}
+            ]
+        }},
+        {"generator": "trader_simulation", "config": {
+            "buy_signal_column": "buy_signal_column",
+            "sell_signal_column": "sell_signal_column"
+        }}
+    ],
+
+    // === FINDING BEST TRADE PARAMETERS ===
+    "simulate_model": {
+        "data_start": 0,
+        "data_end": null,
+        "direction": "long",
+        "topn_to_store": 10,
+        "signal_generator": "threshold_rule",
+        "buy_sell_equal": false,
+        "grid": {
+            "buy_signal_threshold": [0.02, 0.03, 0.04, 0.05, 0.06, 0.08],
+            "sell_signal_threshold": [-0.02, -0.03, -0.04, -0.05, -0.06, -0.08]
+        }
+    }
+}
